@@ -1,6 +1,15 @@
 <!doctype html>
 <html lang="en">
   <head>
+    <script>
+      window.__pendingAiOpen = false;
+      if (typeof window.openAjayAiModal !== 'function') {
+        window.openAjayAiModal = function(e) {
+          if (e && typeof e.preventDefault === 'function') e.preventDefault();
+          window.__pendingAiOpen = true;
+        };
+      }
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <script>
@@ -553,8 +562,25 @@
         if (mobileList) {
           var existingMobile = mobileList.querySelector('a[href="#ai-assistant"], a[href="#ai-copilot"]');
           if (existingMobile) {
-            existingMobile.href = '#ai-assistant';
-            existingMobile.innerHTML = '<span>AI Assistant</span>';
+            if (existingMobile.getAttribute('href') !== '#ai-assistant') {
+              existingMobile.href = '#ai-assistant';
+            }
+            if (existingMobile.textContent.trim() !== 'AI Assistant') {
+              existingMobile.innerHTML = '<span class="mobile-menu__item"><span class="mobile-menu__label">AI Assistant</span></span>';
+            }
+            if (!existingMobile.getAttribute('data-ai-wired')) {
+              existingMobile.setAttribute('data-ai-wired', 'true');
+              existingMobile.addEventListener('click', function(e) {
+                e.preventDefault();
+                var closeBtn = document.querySelector('.menu-button, .mobile-menu__close, [aria-label="Close"]');
+                if (closeBtn && document.documentElement.classList.contains('is-menu-open')) {
+                  closeBtn.click();
+                }
+                setTimeout(function() {
+                  openAjayAiModal(e);
+                }, 220);
+              });
+            }
           } else {
             var mAbout = mobileList.querySelector('a[href="#about"]');
             if (mAbout && mAbout.parentElement) {
@@ -967,6 +993,24 @@
       window.closeAjayAiModal = closeAjayAiModal;
       window.openAjayAiAssistant = openAjayAiModal;
       window.closeAjayAiAssistant = closeAjayAiModal;
+
+      function checkUrlAiTrigger() {
+        if (window.__pendingAiOpen || window.location.hash === '#ai-assistant' || window.location.hash === '#ai-copilot') {
+          window.__pendingAiOpen = false;
+          setTimeout(function() {
+            openAjayAiModal();
+          }, 120);
+        }
+      }
+      checkUrlAiTrigger();
+      window.addEventListener('hashchange', checkUrlAiTrigger);
+      document.addEventListener('click', function(e) {
+        var link = e.target && e.target.closest ? e.target.closest('a[href="#ai-assistant"], a[href="#ai-copilot"], #nav-ai-assistant-link') : null;
+        if (link && !link.closest('.mobile-menu__list')) {
+          e.preventDefault();
+          openAjayAiModal(e);
+        }
+      });
       window.openAjayResumeModal = openAjayResumeModal;
       window.closeAjayResumeModal = closeAjayResumeModal;
 
@@ -1359,44 +1403,47 @@
         }
 
         // 2. Real Groq High-Speed LLM API Call (ALWAYS RESPOND IN ENGLISH)
-        try {
-          var controller = new AbortController();
-          var timeoutId = setTimeout(function() { controller.abort(); }, 5000);
+        var groqModels = ["qwen/qwen3.8-27b", "openai/gpt-oss-20b"];
+        for (var mIdx = 0; mIdx < groqModels.length; mIdx++) {
+          try {
+            var controller = new AbortController();
+            var timeoutId = setTimeout(function() { controller.abort(); }, 7000);
 
-          var response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-            method: "POST",
-            headers: {
-              "Authorization": "Bearer " + GROQ_KEY,
-              "Content-Type": "application/json"
-            },
-            signal: controller.signal,
-            body: JSON.stringify({
-              model: "openai/gpt-oss-20b",
-              messages: [
-                { role: "system", content: AJAY_SYSTEM_PROMPT },
-                { role: "user", content: query }
-              ],
-              max_tokens: 1024,
-              temperature: 0.5
-            })
-          });
+            var response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+              method: "POST",
+              headers: {
+                "Authorization": "Bearer " + GROQ_KEY,
+                "Content-Type": "application/json"
+              },
+              signal: controller.signal,
+              body: JSON.stringify({
+                model: groqModels[mIdx],
+                messages: [
+                  { role: "system", content: AJAY_SYSTEM_PROMPT },
+                  { role: "user", content: query }
+                ],
+                max_tokens: 1024,
+                temperature: 0.5
+              })
+            });
 
-          clearTimeout(timeoutId);
+            clearTimeout(timeoutId);
 
-          if (response.ok) {
-            var data = await response.json();
-            var replyText = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-            if (replyText) {
-              var th = document.getElementById('ajay-ai-thinking');
-              if (th) th.remove();
-              var replyHtml = formatAiText(replyText) + getContextualActions(query);
-              ajayChatHistory.push({ role: 'assistant', html: replyHtml });
-              renderAiMessages();
-              return;
+            if (response.ok) {
+              var data = await response.json();
+              var replyText = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+              if (replyText && replyText.trim()) {
+                var th = document.getElementById('ajay-ai-thinking');
+                if (th) th.remove();
+                var replyHtml = formatAiText(replyText) + getContextualActions(query);
+                ajayChatHistory.push({ role: 'assistant', html: replyHtml });
+                renderAiMessages();
+                return;
+              }
             }
+          } catch (err) {
+            console.warn("Groq API attempt failed (" + groqModels[mIdx] + "):", err);
           }
-        } catch (err) {
-          console.warn("Groq API fallback triggered:", err);
         }
 
         // 3. Robust Local Knowledge Fallback in English (Instant & comprehensive)
